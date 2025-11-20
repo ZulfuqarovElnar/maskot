@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Three.js GLB Loader with Controls + Limb Animation</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>html, body{margin:0;padding:0;height:100%}#container{width:100%;height:100vh}</style>
+</head>
+<body>
+<div id="container"></div>
+<script>
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(130, window.innerWidth/window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.getElementById('container').appendChild(renderer.domElement);
+
+    // Işıkları artırdım: Ambient daha parlak, Directional daha güçlü, ve ek bir spot light ekledim
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1.0); // Parlaklığı artırdım
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.0); // Parlaklığı artırdım
+    dirLight.position.set(0, 2, 2);
+    scene.add(dirLight);
+    // Ek spot light: Modeli daha iyi aydınlatmak için
+    const spotLight = new THREE.SpotLight(0xffffff, 1.5); // Yeni spot light
+    spotLight.position.set(0, 5, 5);
+    spotLight.target.position.set(0, 0, 0);
+    scene.add(spotLight);
+    scene.add(spotLight.target);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    camera.position.set(0, 1.2, 2);
+
+    const loader = new THREE.GLTFLoader();
+    const clock = new THREE.Clock();
+    let mixer = null;
+    let skeletonBones = []; // əgər skeleton varsa burada saxlayacağıq
+    let proceduralMode = false; // true olarsa manual hərəkət işləyəcək
+
+    loader.load('/maskot.glb',
+      function (gltf) {
+        const model = gltf.scene;
+        scene.add(model);
+
+        // Model orientasiyasını düzəlt: Tərs çevrilmişsə, Y oxunda 180 dərəcə çevir (test edin, lazım olsa X və ya Z oxuna dəyişdirin)
+        model.rotation.y = Math.PI;  // Bu, modeli 180 dərəcə çevirir; əgər kifayət etmirsə, model.rotation.x = Math.PI; sınayın
+
+        // 1) Mesh və bone-ları konsola yazdır (adları yoxlamaq üçün)
+        gltf.scene.traverse((child) => {
+          if (child.isMesh) {
+            console.log('Mesh:', child.name, child);
+            // SkinnedMesh varsa skeletonu əldə et
+            if (child.isSkinnedMesh) {
+              if (child.skeleton && child.skeleton.bones) {
+                console.log('SkinnedMesh skeleton bones:');
+                child.skeleton.bones.forEach(b => console.log('  bone:', b.name));
+              }
+            }
+          }
+          if (child.isBone) {
+            console.log('Bone:', child.name, child);
+            skeletonBones.push(child); // hamısını saxla
+          }
+        });
+
+        // 2) Əgər gltf.animations varsa, mixer ilə çal
+        if (gltf.animations && gltf.animations.length) {
+          mixer = new THREE.AnimationMixer(model);
+          console.log('Available animations:', gltf.animations.map(a=>a.name));
+          // hamısını loop olaraq oynatmaq üçün:
+          gltf.animations.forEach((clip) => {
+            const action = mixer.clipAction(clip);
+            action.play();
+          });
+          proceduralMode = false; // öncədən animasiya var, procedural lazım deyil
+        } else {
+          // Animasiya yoxdursa, manual (procedural) bone hərəkəti göstər
+          proceduralMode = true;
+          // Modelinizdəki bone adlarına görə tapmaq: console-a çıxardıqlarını yoxla
+          // Nümunə adlar: 'upper_armL_09', 'upper_armR_028', 'forearmL_010', 'forearmR_029' və s.
+          const leftUpperArm = model.getObjectByName('upper_armL_09');
+          const rightUpperArm = model.getObjectByName('upper_armR_028');
+          const leftForearm = model.getObjectByName('forearmL_010');
+          const rightForearm = model.getObjectByName('forearmR_029');
+          const leftHand = model.getObjectByName('handL_011');
+          const rightHand = model.getObjectByName('handR_030');
+          // Ayaklar üçün bone'lar
+          const leftThigh = model.getObjectByName('thighL_048');
+          const rightThigh = model.getObjectByName('thighR_052');
+          const leftShin = model.getObjectByName('shinL_049');
+          const rightShin = model.getObjectByName('shinR_053');
+          const leftFoot = model.getObjectByName('footL_00');
+          const rightFoot = model.getObjectByName('footR_054');
+
+          console.log('Auto-found limbs:', {leftUpperArm, rightUpperArm, leftForearm, rightForearm, leftHand, rightHand, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot});
+
+          // Saxla ki, animate loop-da istifadə edək
+          proceduralTargets = {leftUpperArm, rightUpperArm, leftForearm, rightForearm, leftHand, rightHand, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot};
+        }
+
+        // Modeli daha yaxşı görünən ölçüdə tənzimlə: Scale-i artır, position-u tənzimlə ki, içərisinə girməsin
+        model.position.set(0, -0.9, 0);  // Y'yi -0.5 etdik (daha az aşağı)
+        model.scale.set(0.5, 0.5, 0.5);  // Ölçeği orijinal etdik (1.0), daha böyük görünən
+      },
+      function (xhr) { console.log(Math.round(xhr.loaded/xhr.total*100) + '% loaded'); },
+      function (err) { console.error('Load error', err); }
+    );
+
+    // Procedural animation state
+    let proceduralTargets = null;
+    let t = 0;
+    // Klavye kontrolü üçün değişkenler
+    let armSwing = 0; // Kol hareketi için
+    let legSwing = 0; // Ayak hareketi için
+    let handSwing = 0; // El hareketi için
+
+    // Klavye event listener
+    window.addEventListener('keydown', (event) => {
+      switch (event.key) {
+        case 'w': // Kolları yukarı hareket ettir
+          armSwing += 0.1;
+          break;
+        case 's': // Kolları aşağı hareket ettir
+          armSwing -= 0.1;
+          break;
+        case 'a': // Ayakları sola hareket ettir
+          legSwing += 0.1;
+          break;
+        case 'd': // Ayakları sağa hareket ettir
+          legSwing -= 0.1;
+          break;
+        case 'q': // Elleri döndür
+          handSwing += 0.1;
+          break;
+        case 'e': // Elleri ters döndür
+          handSwing -= 0.1;
+          break;
+      }
+      // Limitler koy (aşırı dönmesin, daha kiçik limit)
+      armSwing = Math.max(-0.4, Math.min(0.4, armSwing));
+      legSwing = Math.max(-0.5, Math.min(0.5, legSwing));
+      handSwing = Math.max(-0.5, Math.min(0.5, handSwing));
+    });
+
+    function animate(){
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+
+      if (mixer) {
+        mixer.update(delta);
+      }
+
+      // Procedural limb swing: Kollar və ayaqlar üçün rotation.z istifadə et (daha realistik, X yerinə Z oxu)
+      if (proceduralMode && proceduralTargets) {
+        t += delta;
+        const baseSwing = Math.sin(t * 3) * 0.1; // Temel hareket
+
+        // Kollar: Klavye ile kontrol + temel hareket (Z oxunda, sol mənfi, sağ müsbət)
+        if (proceduralTargets.leftUpperArm) proceduralTargets.leftUpperArm.rotation.y = -(armSwing + baseSwing);
+        if (proceduralTargets.rightUpperArm) proceduralTargets.rightUpperArm.rotation.y = armSwing + baseSwing;
+        if (proceduralTargets.leftForearm) proceduralTargets.leftForearm.rotation.z = -(armSwing * 0.1 + baseSwing * 0.1);
+        if (proceduralTargets.rightForearm) proceduralTargets.rightForearm.rotation.z = armSwing * 0.1 + baseSwing * 0.1;
+
+        // Elller: Klavye ile kontrol (Z oxunda döndür)
+        if (proceduralTargets.leftHand) proceduralTargets.leftHand.rotation.z = -handSwing;
+        if (proceduralTargets.rightHand) proceduralTargets.rightHand.rotation.z = handSwing;
+
+        // Ayaklar: Klavye ile kontrol + temel hareket (Z oxunda)
+        if (proceduralTargets.leftThigh) proceduralTargets.leftThigh.rotation.z = -(legSwing + baseSwing * 0.5);
+        if (proceduralTargets.rightThigh) proceduralTargets.rightThigh.rotation.z = legSwing + baseSwing * 0.5;
+        if (proceduralTargets.leftShin) proceduralTargets.leftShin.rotation.z = -legSwing * 0.5;
+        if (proceduralTargets.rightShin) proceduralTargets.rightShin.rotation.z = legSwing * 0.5;
+        if (proceduralTargets.leftFoot) proceduralTargets.leftFoot.rotation.z = -legSwing * 0.3;
+        if (proceduralTargets.rightFoot) proceduralTargets.rightFoot.rotation.z = legSwing * 0.3;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+</script>
+</body>
+</html>
+
